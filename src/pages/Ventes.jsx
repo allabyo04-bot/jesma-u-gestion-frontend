@@ -230,6 +230,44 @@ function reimprimerTicket(v) {
   imprimerTicketDepuisHtml(html);
 }
 
+// --- Sauvegarde locale de la vente en cours -------------------------------------------------
+// Le panier en cours est gardé dans le navigateur de la caissière, poste par poste. Si la page
+// est fermée ou rechargée avant la validation, la vente peut être restaurée (elle n'est jamais
+// remise automatiquement : la caissière choisit). Au-delà de 48 h, elle est oubliée.
+const DUREE_MAX_VENTE_EN_COURS_MS = 48 * 60 * 60 * 1000;
+
+function cleVenteEnCours(idUtilisateur) {
+  return `jesma_vente_en_cours_${idUtilisateur ?? 'inconnu'}`;
+}
+
+function lireVenteEnCours(idUtilisateur) {
+  try {
+    const brut = localStorage.getItem(cleVenteEnCours(idUtilisateur));
+    if (!brut) return null;
+    const donnees = JSON.parse(brut);
+    if (!donnees || !Array.isArray(donnees.panier) || donnees.panier.length === 0) return null;
+    if (Date.now() - (donnees.enregistreLe || 0) > DUREE_MAX_VENTE_EN_COURS_MS) {
+      localStorage.removeItem(cleVenteEnCours(idUtilisateur));
+      return null;
+    }
+    return donnees;
+  } catch {
+    return null;
+  }
+}
+
+function ecrireVenteEnCours(idUtilisateur, donnees) {
+  try {
+    localStorage.setItem(cleVenteEnCours(idUtilisateur), JSON.stringify({ ...donnees, enregistreLe: Date.now() }));
+  } catch { /* stockage plein ou indisponible : sans conséquence pour la vente */ }
+}
+
+function effacerVenteEnCours(idUtilisateur) {
+  try {
+    localStorage.removeItem(cleVenteEnCours(idUtilisateur));
+  } catch { /* idem */ }
+}
+
 export default function Ventes() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -355,6 +393,13 @@ export default function Ventes() {
   const [erreurHistorique, setErreurHistorique] = useState('');
   const [demandesAnnulation, setDemandesAnnulation] = useState([]);
   const [demandeAnnulationOuverte, setDemandeAnnulationOuverte] = useState(null);
+  const [filtreComptoirUniquement, setFiltreComptoirUniquement] = useState(false);
+  const [rechercheHistorique, setRechercheHistorique] = useState('');
+  const [rattachementOuvert, setRattachementOuvert] = useState(null);
+  const [rechercheRattachement, setRechercheRattachement] = useState('');
+  const [clientChoisiRattachement, setClientChoisiRattachement] = useState(null);
+  const [rattachementEnCours, setRattachementEnCours] = useState(false);
+  const [messageRattachement, setMessageRattachement] = useState('');
   const [motifAnnulationSaisi, setMotifAnnulationSaisi] = useState('');
   const [actionAnnulationEnCours, setActionAnnulationEnCours] = useState(false);
 
@@ -690,6 +735,25 @@ export default function Ventes() {
       .finally(() => setHistoriqueChargement(false));
   }
 
+  // Administrateur : rattache une vente du comptoir à une vraie cliente (voir le serveur).
+  async function rattacherVente(venteId, clientIdChoisi) {
+    setRattachementEnCours(true);
+    setErreurHistorique('');
+    try {
+      const r = await appelApi('POST', `/ventes/${venteId}/rattacher-client`, { clientId: clientIdChoisi });
+      setMessageRattachement(`Vente ${r.numero} rattachée à ${r.cliente}.`);
+      setRattachementOuvert(null);
+      setRechercheRattachement('');
+      setClientChoisiRattachement(null);
+      chargerHistorique();
+      appelApi('GET', '/clients').then(setClients).catch(() => {});
+    } catch (err) {
+      setErreurHistorique(err.message);
+    } finally {
+      setRattachementEnCours(false);
+    }
+  }
+
   function chargerDemandesAnnulation() {
     if (!estAdmin) return;
     appelApi('GET', '/ventes/demandes-annulation')
@@ -898,7 +962,43 @@ export default function Ventes() {
     champRechercheRef.current?.focus();
   }
 
+  // Vente retrouvée dans ce navigateur au chargement de l'écran (proposée, jamais imposée).
+  const [venteARestaurer, setVenteARestaurer] = useState(() => lireVenteEnCours(utilisateur?.id));
+
+  // Sauvegarde du panier à chaque modification. Tant que la proposition de restauration est
+  // affichée, on n'écrit ni n'efface rien, pour ne pas écraser la vente retrouvée.
+  useEffect(() => {
+    if (venteARestaurer) return;
+    if (panier.length > 0) {
+      ecrireVenteEnCours(utilisateur?.id, { panier, clientId, vendeurId, lieuId, typeVente, remiseMontant, motifRemise });
+    } else {
+      effacerVenteEnCours(utilisateur?.id);
+    }
+  }, [panier, clientId, vendeurId, lieuId, typeVente, remiseMontant, motifRemise, venteARestaurer]);
+
+  function restaurerVenteEnCours() {
+    const donnees = venteARestaurer;
+    if (!donnees) return;
+    if (panier.length > 0 && !window.confirm('Le panier actuel sera remplacé par la vente retrouvée. Continuer ?')) return;
+    setPanier(donnees.panier);
+    setClientId(donnees.clientId || '');
+    setVendeurId(donnees.vendeurId || '');
+    setLieuId(donnees.lieuId || '');
+    setTypeVente(donnees.typeVente || 'Comptant');
+    setRemiseMontant(donnees.remiseMontant || '');
+    setMotifRemise(donnees.motifRemise || '');
+    setPaiements([]);
+    setVenteARestaurer(null);
+  }
+
+  function ignorerVenteEnCours() {
+    effacerVenteEnCours(utilisateur?.id);
+    setVenteARestaurer(null);
+  }
+
   function reinitialiserVente() {
+    effacerVenteEnCours(utilisateur?.id);
+    setVenteARestaurer(null);
     setSansCoordonnees(null);
     setSelecteurMotifOuvert(false);
     setMotifChoisi('');
@@ -1161,6 +1261,15 @@ export default function Ventes() {
     if (filtrePeriodeHistorique === 'jour' && d.toDateString() !== maintenant.toDateString()) return false;
     if (filtrePeriodeHistorique === 'mois' && (d.getFullYear() !== maintenant.getFullYear() || d.getMonth() !== maintenant.getMonth())) return false;
     if (filtreRemiseUniquement && !(Number(v.remiseMontant) > 0)) return false;
+    if (filtreComptoirUniquement && !v.client?.estComptoir) return false;
+    const recherche = rechercheHistorique.trim().toLowerCase();
+    if (recherche) {
+      const texte = [
+        v.numero, String(Math.round(Number(v.totalNet))), v.vendeur?.nomComplet, v.client?.nomComplet,
+        ...v.lignes.map((l) => l.article.designation),
+      ].join(' ').toLowerCase();
+      if (!texte.includes(recherche)) return false;
+    }
     return true;
   });
 
@@ -1351,6 +1460,27 @@ export default function Ventes() {
 
             {erreurHistorique && <div style={styles.bandeauErreur}>{erreurHistorique}</div>}
 
+            {messageRattachement && (
+              <div style={{ ...styles.carteAttente, background: '#E4F4E4', maxWidth: 700, fontWeight: 600 }}>
+                ✓ {messageRattachement}
+              </div>
+            )}
+
+            {estAdmin && (
+              <div style={{ ...styles.carteAttente, maxWidth: 700, display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
+                <input
+                  style={{ ...styles.champInput, flex: '1 1 220px' }}
+                  placeholder="Chercher : montant, article, vendeur, n° de vente…"
+                  value={rechercheHistorique}
+                  onChange={(e) => setRechercheHistorique(e.target.value)}
+                />
+                <label style={{ fontSize: 13, display: 'flex', gap: 6, alignItems: 'center' }}>
+                  <input type="checkbox" checked={filtreComptoirUniquement} onChange={(e) => setFiltreComptoirUniquement(e.target.checked)} />
+                  Seulement les ventes du comptoir (sans cliente)
+                </label>
+              </div>
+            )}
+
             {estAdmin && demandesAnnulation.length > 0 && (
               <div style={{ ...styles.carteAttente, background: '#FBE4E1', maxWidth: 700 }}>
                 <div style={{ fontWeight: 700, color: 'var(--error)' }}>
@@ -1399,7 +1529,7 @@ export default function Ventes() {
                     <span style={styles.texteMuet}>{new Date(v.createdAt).toLocaleString('fr-FR')}</span>
                   </div>
                   <div style={styles.texteMuet}>
-                    {v.lieu?.nom} — {v.vendeur ? v.vendeur.nomComplet : '—'} — {v.typeVente === 'CREDIT' ? 'Crédit' : 'Comptant'}
+                    {v.lieu?.nom} — {v.vendeur ? v.vendeur.nomComplet : '—'} — {v.typeVente === 'CREDIT' ? 'Crédit' : 'Comptant'}{estAdmin && ` — Cliente : ${v.client?.nomComplet || '—'}`}
                   </div>
                   <div style={styles.texteMuet}>
                     {v.lignes.map((l) => `${l.article.designation} ×${l.quantite}`).join(', ')}
@@ -1446,6 +1576,54 @@ export default function Ventes() {
                       <button onClick={() => ouvrirDemandeAnnulation(v.id)} style={styles.boutonReprendre}>
                         Demander l'annulation
                       </button>
+                      {estAdmin && v.client?.estComptoir && (
+                        <button
+                          onClick={() => { setRattachementOuvert(rattachementOuvert === v.id ? null : v.id); setRechercheRattachement(''); setClientChoisiRattachement(null); }}
+                          style={styles.boutonReprendre}
+                        >
+                          👤 Rattacher à une cliente
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {estAdmin && v.statut !== 'ANNULEE' && rattachementOuvert === v.id && (
+                    <div style={{ ...styles.carteAttente, background: 'var(--cream-deep)', marginTop: 8 }}>
+                      <div style={{ fontWeight: 600, fontSize: 13 }}>Rattacher cette vente à quelle cliente ?</div>
+                      <input
+                        style={styles.champInput}
+                        placeholder="Nom ou téléphone de la cliente…"
+                        value={rechercheRattachement}
+                        onChange={(e) => { setRechercheRattachement(e.target.value); setClientChoisiRattachement(null); }}
+                      />
+                      {rechercheRattachement.trim().length >= 2 && !clientChoisiRattachement && (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 6 }}>
+                          {clients
+                            .filter((c) => !c.estComptoir && (
+                              c.nomComplet.toLowerCase().includes(rechercheRattachement.trim().toLowerCase())
+                              || (c.telephone || '').includes(rechercheRattachement.trim())
+                            ))
+                            .slice(0, 8)
+                            .map((c) => (
+                              <button key={c.id} onClick={() => setClientChoisiRattachement(c)} style={styles.boutonReprendre}>
+                                {c.nomComplet} {c.telephone ? `— ${c.telephone}` : ''}
+                              </button>
+                            ))}
+                        </div>
+                      )}
+                      {clientChoisiRattachement && (
+                        <div style={{ marginTop: 8 }}>
+                          <div style={{ fontSize: 13 }}>
+                            Confirmer : rattacher la vente <strong>{v.numero}</strong> ({Number(v.totalNet).toLocaleString('fr-FR')} F) à <strong>{clientChoisiRattachement.nomComplet}</strong> ?
+                          </div>
+                          <div style={styles.boutonsCarteAttente}>
+                            <button onClick={() => rattacherVente(v.id, clientChoisiRattachement.id)} disabled={rattachementEnCours} style={styles.boutonValider}>
+                              {rattachementEnCours ? 'En cours…' : 'Oui, rattacher'}
+                            </button>
+                            <button onClick={() => setClientChoisiRattachement(null)} style={styles.boutonRetirer}>Changer</button>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -1643,6 +1821,22 @@ export default function Ventes() {
           <p style={styles.texteMuet}>Cet écran arrive dans une prochaine session.</p>
         ) : (
           <>
+            {venteARestaurer && (
+              <div style={{ ...styles.carteAttente, background: '#FFF4D6', border: '1px solid var(--gold-deep)', marginBottom: 12 }}>
+                <div style={{ fontWeight: 700 }}>Une vente non terminée a été retrouvée sur ce poste</div>
+                <div style={styles.texteMuet}>
+                  {venteARestaurer.panier.length} article(s) — {venteARestaurer.panier.reduce((t, l) => t + Number(l.prixUnitaire) * Number(l.quantite), 0).toLocaleString('fr-FR')} F
+                  {' '}— enregistrée le {new Date(venteARestaurer.enregistreLe).toLocaleString('fr-FR')}
+                </div>
+                <div style={styles.texteMuet}>
+                  {venteARestaurer.panier.map((l) => `${l.designation} ×${l.quantite}`).join(', ')}
+                </div>
+                <div style={styles.boutonsCarteAttente}>
+                  <button onClick={restaurerVenteEnCours} style={styles.boutonValider}>Restaurer cette vente</button>
+                  <button onClick={ignorerVenteEnCours} style={styles.boutonRetirer}>Ignorer</button>
+                </div>
+              </div>
+            )}
             <div style={styles.enTeteVente}>
               <div style={styles.blocBoutiqueVendeur}>
                 <label style={styles.champLabel}>
