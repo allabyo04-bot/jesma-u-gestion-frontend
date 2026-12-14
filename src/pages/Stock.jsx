@@ -935,6 +935,7 @@ function OngletTransferts({ lieux, articles }) {
 // ------------------------------------------------------------
 function OngletHistorique({ articles, lieux }) {
   const [articleFiltre, setArticleFiltre] = useState('');
+  const [texteArticle, setTexteArticle] = useState('');
   const [lieuFiltre, setLieuFiltre] = useState('');
   const [typeFiltre, setTypeFiltre] = useState('');
   const [dateDebut, setDateDebut] = useState('');
@@ -1016,17 +1017,38 @@ function OngletHistorique({ articles, lieux }) {
     }
   }
 
+  // Saisie libre du nom ou de la référence : l'article est retenu dès que le texte correspond.
+  function changerTexteArticle(texte) {
+    setTexteArticle(texte);
+    const t = texte.trim().toLowerCase();
+    if (!t) { setArticleFiltre(''); return; }
+    const trouve = articles.find((x) => `${x.designation} (${x.reference})`.toLowerCase() === t)
+      || articles.find((x) => String(x.reference).toLowerCase() === t);
+    setArticleFiltre(trouve ? String(trouve.id) : '');
+  }
+
   return (
     <div style={styles.carte}>
       <div style={styles.ligneChamps}>
         <label style={styles.champLabel}>
-          Filtrer par article
-          <select style={styles.champInput} value={articleFiltre} onChange={(e) => setArticleFiltre(e.target.value)}>
-            <option value="">Tous les articles</option>
+          Filtrer par article (tape le nom ou la référence, puis choisis dans la liste)
+          <input
+            list="liste-articles-historique"
+            style={styles.champInput}
+            placeholder="Tous les articles"
+            value={texteArticle}
+            onChange={(e) => changerTexteArticle(e.target.value)}
+          />
+          <datalist id="liste-articles-historique">
             {articles.map((a) => (
-              <option key={a.id} value={a.id}>{a.designation} ({a.reference})</option>
+              <option key={a.id} value={`${a.designation} (${a.reference})`} />
             ))}
-          </select>
+          </datalist>
+          {texteArticle.trim() && !articleFiltre && (
+            <span style={{ fontSize: 12, color: '#a15c00' }}>
+              Aucun article choisi : clique sur une proposition de la liste.
+            </span>
+          )}
         </label>
         <label style={styles.champLabel}>
           Filtrer par lieu
