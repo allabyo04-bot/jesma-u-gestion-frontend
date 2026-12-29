@@ -294,7 +294,6 @@ export default function Ventes() {
   // Options de caisse activables par l'administrateur (Paramètres → Options de caisse) : éteintes par défaut.
   const [options, setOptions] = useState({ remisePourcent: false, fraisPaiement: false, tauxFraisPaiement: 1 });
   const [remisePct, setRemisePct] = useState('');
-  const [fraisAppliques, setFraisAppliques] = useState(false);
   const [fraisEcran, setFraisEcran] = useState(0);
   const [motifRemise, setMotifRemise] = useState('');
   const [codeDeblocageRemise, setCodeDeblocageRemise] = useState('');
@@ -1017,7 +1016,6 @@ export default function Ventes() {
     setAvertissementStock('');
     setRemiseMontant('');
     setRemisePct('');
-    setFraisAppliques(false);
     setMotifRemise('');
     setCodeDeblocageRemise('');
     setDemandeCodeEnvoyee(false);
@@ -1060,11 +1058,11 @@ export default function Ventes() {
   const baseFrais = paiementsNetsPourEnregistrement(paiements, totalNet)
     .filter((p) => MODES_AVEC_FRAIS.includes(p.mode))
     .reduce((s, p) => s + Number(p.montant), 0);
-  const fraisPaiement = options.fraisPaiement && fraisAppliques
+  // Automatique quand l'option est allumée, et seulement sur la part réglée par mobile / carte (paiement mixte compris).
+  const fraisPaiement = options.fraisPaiement
     ? Math.round((baseFrais * options.tauxFraisPaiement) / 100)
     : 0;
   useEffect(() => { setFraisEcran(fraisPaiement); }, [fraisPaiement]);
-  useEffect(() => { if (baseFrais <= 0 && fraisAppliques) setFraisAppliques(false); }, [baseFrais, fraisAppliques]);
   // Remise saisie en pourcentage (option de caisse) : convertie en francs, recalculée si le panier change.
   useEffect(() => {
     if (!options.remisePourcent || remisePct === '') return;
@@ -1220,7 +1218,6 @@ export default function Ventes() {
         typeVente: estCredit ? 'CREDIT' : 'COMPTANT',
         sansCoordonnees: coordonneesManquantes && sansCoordonnees ? sansCoordonnees : undefined,
         remiseMontant: remise > 0 ? remise : undefined,
-        appliquerFraisPaiement: fraisPaiement > 0 ? true : undefined,
         motifRemise: motifRemise || undefined,
         codeDeblocageRemise: remiseDepassantSeuil ? codeDeblocageRemise.trim() : undefined,
         avoirCode: avoirVerifie ? avoirVerifie.reference : undefined,
@@ -2411,23 +2408,11 @@ export default function Ventes() {
                   </div>
                 )}
 
-                {options.fraisPaiement && baseFrais > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setFraisAppliques((v) => !v)}
-                    style={fraisAppliques ? { ...styles.boutonAjouterPaiement, background: '#1E6B36' } : styles.boutonAjouterPaiement}
-                  >
-                    {fraisAppliques
-                      ? `✅ Frais ${options.tauxFraisPaiement} % ajoutés : +${fraisPaiement.toLocaleString('fr-FR')} F (cliquer pour retirer)`
-                      : `➕ Ajouter les frais ${options.tauxFraisPaiement} % (+${Math.round((baseFrais * options.tauxFraisPaiement) / 100).toLocaleString('fr-FR')} F)`}
-                  </button>
-                )}
-
                 {panier.length > 0 && (
                   <div style={styles.recapPaiement}>
                     {fraisPaiement > 0 && (
                       <div style={{ ...styles.ligneRecap, fontWeight: 700 }}>
-                        <span>Frais de paiement à encaisser en plus</span>
+                        <span>Frais {options.tauxFraisPaiement} % (mobile / carte) à encaisser en plus</span>
                         <span>+{fraisPaiement.toLocaleString('fr-FR')} F</span>
                       </div>
                     )}
