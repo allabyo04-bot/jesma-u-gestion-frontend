@@ -75,7 +75,7 @@ export default function Dashboard() {
               icone="📦" label="Alertes stock" valeur={dashboard.alertesStock.length}
               sousTexte={dashboard.alertesStock.length > 0 ? 'À réapprovisionner' : 'Rien à signaler'}
               accent={dashboard.alertesStock.length > 0}
-              onClick={() => navigate('/stock')}
+              onClick={() => navigate('/stock?onglet=alertes')}
             />
             <CarteKpi
               icone="🏷️" label="Demandes de remise" valeur={dashboard.demandesRemiseEnAttente}

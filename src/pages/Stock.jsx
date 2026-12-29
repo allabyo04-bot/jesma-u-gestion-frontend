@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { appelApi, uploaderFichierImport, telechargerFichierAvecAuth, uploaderFichierApercuInventaire, envoyerEtRecupererHtmlAvecAuth } from '../lib/api';
 import RaccourcisPeriode from '../lib/RaccourcisPeriode';
 
@@ -8,6 +8,7 @@ const SOUS_ONGLETS = [
   { id: 'import', label: 'Import Excel' },
   { id: 'transferts', label: 'Transferts' },
   { id: 'historique', label: 'Historique des mouvements' },
+  { id: 'alertes', label: '⚠ Alertes stock' },
   { id: 'etat', label: 'État du stock' },
   { id: 'etat-global', label: 'État global (tous dépôts)' },
   { id: 'inventaire', label: 'Inventaire (Excel)' },
@@ -57,7 +58,9 @@ function imprimerTableau(titre, colonnes, lignes) {
 
 export default function Stock() {
   const navigate = useNavigate();
-  const [ongletActif, setOngletActif] = useState('reception');
+  const [searchParams] = useSearchParams();
+  const ongletDemande = searchParams.get('onglet');
+  const [ongletActif, setOngletActif] = useState(SOUS_ONGLETS.some((o) => o.id === ongletDemande) ? ongletDemande : 'reception');
   const [lieux, setLieux] = useState([]);
   const [articles, setArticles] = useState([]);
   const [familles, setFamilles] = useState([]);
@@ -101,6 +104,7 @@ export default function Stock() {
       {ongletActif === 'import' && <OngletImportExcel lieux={lieux} />}
       {ongletActif === 'transferts' && <OngletTransferts lieux={lieux} articles={articles} />}
       {ongletActif === 'historique' && <OngletHistorique articles={articles} lieux={lieux} />}
+      {ongletActif === 'alertes' && <OngletAlertesStock articles={articles} />}
       {ongletActif === 'etat' && <OngletEtatStock lieux={lieux} familles={familles} />}
       {ongletActif === 'etat-global' && <OngletEtatGlobal lieux={lieux} articles={articles} familles={familles} />}
       {ongletActif === 'inventaire' && <OngletInventaire lieux={lieux} familles={familles} />}
@@ -926,6 +930,84 @@ function OngletTransferts({ lieux, articles }) {
           ))}
         </div>
       </div>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------
+// ONGLET ALERTES STOCK : articles dont le stock total est au niveau du seuil d'alerte ou en dessous
+// (même règle que la tuile « Alertes stock » du tableau de bord).
+// ------------------------------------------------------------
+function OngletAlertesStock({ articles }) {
+  const [recherche, setRecherche] = useState('');
+  const [ruptureSeulement, setRuptureSeulement] = useState(false);
+
+  const enAlerte = articles.filter((a) => a.actif !== false && Number(a.stockActuel) <= Number(a.seuilAlerte));
+  const lignes = enAlerte
+    .filter((a) => !ruptureSeulement || Number(a.stockActuel) <= 0)
+    .filter((a) => {
+      const t = recherche.trim().toLowerCase();
+      return !t || `${a.designation} ${a.reference}`.toLowerCase().includes(t);
+    })
+    .sort((x, y) => Number(x.stockActuel) - Number(y.stockActuel) || String(x.designation).localeCompare(String(y.designation), 'fr'));
+  const nbRupture = enAlerte.filter((a) => Number(a.stockActuel) <= 0).length;
+
+  return (
+    <div style={styles.carte}>
+      <p style={{ marginTop: 0 }}>
+        <strong>{enAlerte.length}</strong> article(s) à réapprovisionner, dont <strong>{nbRupture}</strong> en rupture (stock à 0 ou moins).
+      </p>
+      <div style={styles.ligneChamps}>
+        <input
+          style={styles.champInput}
+          placeholder="Filtrer par nom ou référence…"
+          value={recherche}
+          onChange={(e) => setRecherche(e.target.value)}
+        />
+        <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 14 }}>
+          <input type="checkbox" checked={ruptureSeulement} onChange={(e) => setRuptureSeulement(e.target.checked)} />
+          Seulement les ruptures (stock à 0)
+        </label>
+        {lignes.length > 0 && (
+          <button
+            style={styles.boutonValiderPetit}
+            onClick={() => imprimerTableau(
+              'Articles à réapprovisionner',
+              ['Article', 'Référence', 'Stock', 'Seuil'],
+              lignes.map((a) => [a.designation, a.reference, a.stockActuel, a.seuilAlerte])
+            )}
+          >
+            🖨️ Imprimer
+          </button>
+        )}
+      </div>
+
+      {lignes.length === 0 ? (
+        <p style={{ color: 'var(--brown-soft)' }}>Aucun article à afficher.</p>
+      ) : (
+        <div style={styles.tableauScroll}>
+          <table style={styles.tableau}>
+            <thead>
+              <tr>
+                <th style={styles.th}>Article</th>
+                <th style={styles.th}>Référence</th>
+                <th style={styles.th}>Stock</th>
+                <th style={styles.th}>Seuil d'alerte</th>
+              </tr>
+            </thead>
+            <tbody>
+              {lignes.map((a) => (
+                <tr key={a.id}>
+                  <td style={styles.td}>{a.designation}</td>
+                  <td style={styles.td}>{a.reference}</td>
+                  <td style={{ ...styles.td, fontWeight: 700, color: 'var(--error)' }}>{a.stockActuel}</td>
+                  <td style={styles.td}>{a.seuilAlerte}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </div>
   );
 }
