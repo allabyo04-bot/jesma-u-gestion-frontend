@@ -8,6 +8,7 @@ const ONGLETS = [
   { id: 'denominations', label: 'Dénominations cartes cadeaux' },
   { id: 'categories', label: 'Catégories de dépenses' },
   { id: 'remises', label: 'Remises' },
+  { id: 'options-caisse', label: 'Options de caisse' },
 ];
 
 export default function Parametres() {
@@ -39,6 +40,7 @@ export default function Parametres() {
       {ongletActif === 'denominations' && <OngletDenominations />}
       {ongletActif === 'categories' && <OngletCategories />}
       {ongletActif === 'remises' && <OngletRemises />}
+      {ongletActif === 'options-caisse' && <OngletOptionsCaisse />}
     </div>
   );
 }
@@ -520,6 +522,86 @@ function OngletCategories() {
           {creationEnCours ? 'Création…' : '+ Ajouter'}
         </button>
       </form>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------
+// ONGLET OPTIONS DE CAISSE (interrupteurs, éteints par défaut)
+// ------------------------------------------------------------
+function OngletOptionsCaisse() {
+  const [options, setOptions] = useState(null);
+  const [erreur, setErreur] = useState('');
+  const [enCours, setEnCours] = useState(false);
+  const [taux, setTaux] = useState('1');
+
+  useEffect(() => {
+    appelApi('GET', '/options-caisse')
+      .then((o) => { setOptions(o); setTaux(String(o.tauxFraisPaiement)); })
+      .catch((err) => setErreur(err.message));
+  }, []);
+
+  async function changer(modif) {
+    setErreur('');
+    setEnCours(true);
+    try {
+      const o = await appelApi('PUT', '/options-caisse', modif);
+      setOptions(o);
+      setTaux(String(o.tauxFraisPaiement));
+    } catch (err) {
+      setErreur(err.message);
+    } finally {
+      setEnCours(false);
+    }
+  }
+
+  function Interrupteur({ actif, onClick, titre, detail }) {
+    return (
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16, padding: '14px 0', borderBottom: '1px solid rgba(0,0,0,0.08)' }}>
+        <div>
+          <div style={{ fontWeight: 700 }}>
+            {titre} : <span style={{ color: actif ? '#1E6B36' : 'var(--error)' }}>{actif ? 'ALLUMÉ' : 'éteint'}</span>
+          </div>
+          <div style={{ fontSize: 13, color: 'var(--brown-soft)', marginTop: 4 }}>{detail}</div>
+        </div>
+        <button type="button" disabled={enCours} onClick={onClick} style={{ padding: '8px 16px', borderRadius: 8, border: 'none', background: actif ? 'var(--error)' : '#1E6B36', color: '#fff', fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap' }}>
+          {actif ? 'Éteindre' : 'Allumer'}
+        </button>
+      </div>
+    );
+  }
+
+  if (!options) return <p>{erreur || 'Chargement…'}</p>;
+
+  return (
+    <div>
+      <h2 style={{ marginTop: 0 }}>Options de caisse</h2>
+      <p style={{ fontSize: 13, color: 'var(--brown-soft)' }}>
+        Ces options sont éteintes tant que vous ne les allumez pas. Après avoir changé un interrupteur, la caisse doit faire Ctrl + F5 pour en tenir compte.
+      </p>
+      {erreur && <p style={{ color: 'var(--error)' }}>{erreur}</p>}
+
+      <Interrupteur
+        actif={options.remisePourcent}
+        onClick={() => changer({ remisePourcent: !options.remisePourcent })}
+        titre="Remise en pourcentage"
+        detail="La caisse propose un champ « Remise (%) » à côté de « Remise (F) ». Le pourcentage est converti en francs : les règles de seuil et de code de déblocage restent les mêmes."
+      />
+      <Interrupteur
+        actif={options.fraisPaiement}
+        onClick={() => changer({ fraisPaiement: !options.fraisPaiement })}
+        titre="Frais de paiement mobile / carte"
+        detail="Quand le client paie par Moov Money, MTN Money, Orange Money, Wave, DJAMO ou carte bancaire, la caisse propose un bouton pour ajouter les frais sur la part payée par ce mode. Les frais sont en plus du total de la vente (ils ne comptent pas dans le chiffre d'affaires) et le client les voit sur l'écran client."
+      />
+      {options.fraisPaiement && (
+        <div style={{ padding: '12px 0', display: 'flex', alignItems: 'center', gap: 8 }}>
+          <label>Taux des frais (%) :</label>
+          <input type="number" min="0.1" max="10" step="0.1" value={taux} onChange={(e) => setTaux(e.target.value)} style={{ width: 80, padding: 6, borderRadius: 6, border: '1px solid rgba(0,0,0,0.2)' }} />
+          <button type="button" disabled={enCours} onClick={() => changer({ tauxFraisPaiement: Number(taux) })} style={{ padding: '6px 12px', borderRadius: 6, border: 'none', background: 'var(--gold-mid)', color: '#fff', fontWeight: 600, cursor: 'pointer' }}>
+            Enregistrer
+          </button>
+        </div>
+      )}
     </div>
   );
 }

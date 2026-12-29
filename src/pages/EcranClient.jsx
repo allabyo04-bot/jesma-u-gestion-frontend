@@ -48,6 +48,7 @@ export default function EcranClient() {
   const panier = etat?.panier || [];
   const totalBrut = panier.reduce((s, l) => s + l.prixUnitaire * l.quantite, 0);
   const remise = etat?.remise || 0;
+  const frais = etat?.frais || 0;
   const totalNet = totalBrut - remise;
 
   return (
@@ -102,8 +103,13 @@ export default function EcranClient() {
                 Remise : −{remise.toLocaleString('fr-FR')} F
               </div>
             )}
+            {frais > 0 && (
+              <div style={styles.ligneRemise}>
+                Frais de paiement : +{frais.toLocaleString('fr-FR')} F
+              </div>
+            )}
             <div style={styles.totalGeant}>
-              {totalNet.toLocaleString('fr-FR')} F
+              {(totalNet + frais).toLocaleString('fr-FR')} F
             </div>
           </footer>
         </>

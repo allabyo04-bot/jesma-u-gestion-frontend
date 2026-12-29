@@ -14,6 +14,9 @@ const ONGLETS = [
   { id: 'avoirs', label: 'Avoirs' },
 ];
 
+// Modes de paiement concernés par les frais (option de caisse, mêmes modes que côté serveur).
+const MODES_AVEC_FRAIS = ['Moov Money', 'MTN Money', 'Orange Money', 'Wave', 'DJAMO', 'Carte bancaire'];
+
 const MODES_PAIEMENT = [
   'Espèces', 'Moov Money', 'MTN Money', 'Orange Money',
   'Wave', 'DJAMO', 'Carte bancaire', 'Avoir',
@@ -288,6 +291,11 @@ export default function Ventes() {
   const [avertissementStock, setAvertissementStock] = useState('');
   const [rechercheEnCours, setRechercheEnCours] = useState(false);
   const [remiseMontant, setRemiseMontant] = useState('');
+  // Options de caisse activables par l'administrateur (Paramètres → Options de caisse) : éteintes par défaut.
+  const [options, setOptions] = useState({ remisePourcent: false, fraisPaiement: false, tauxFraisPaiement: 1 });
+  const [remisePct, setRemisePct] = useState('');
+  const [fraisAppliques, setFraisAppliques] = useState(false);
+  const [fraisEcran, setFraisEcran] = useState(0);
   const [motifRemise, setMotifRemise] = useState('');
   const [codeDeblocageRemise, setCodeDeblocageRemise] = useState('');
   const [demandeCodeEnvoyee, setDemandeCodeEnvoyee] = useState(false);
@@ -407,6 +415,7 @@ export default function Ventes() {
     appelApi('GET', '/stock/lieux').then(setLieux).catch(() => {});
     appelApi('GET', '/clients').then(setClients).catch(() => {});
     appelApi('GET', '/remises/parametre').then((r) => setSeuilRemise(r.seuil != null ? Number(r.seuil) : null)).catch(() => {});
+    appelApi('GET', '/options-caisse').then(setOptions).catch(() => {});
     chargerVentesEnAttenteServeur();
   }, []);
 
@@ -423,8 +432,8 @@ export default function Ventes() {
     const totalBrutLive = panier.reduce((s, l) => s + l.prixUnitaire * l.quantite, 0);
     const remiseLive = Math.min(Number(remiseMontant) || 0, totalBrutLive);
     const achatsRestants = calculerAchatsRestantsFidelite(clientActuel, totalBrutLive - remiseLive);
-    diffuserEtatPanier({ panier, remise: remiseLive, achatsRestantsFidelite: achatsRestants });
-  }, [panier, remiseMontant, clientId, clients]);
+    diffuserEtatPanier({ panier, remise: remiseLive, frais: fraisEcran, achatsRestantsFidelite: achatsRestants });
+  }, [panier, remiseMontant, clientId, clients, fraisEcran]);
 
   useEffect(() => {
     return ecouterCanal((message) => {
@@ -433,10 +442,10 @@ export default function Ventes() {
         const totalBrutLive = panier.reduce((s, l) => s + l.prixUnitaire * l.quantite, 0);
         const remiseLive = Math.min(Number(remiseMontant) || 0, totalBrutLive);
         const achatsRestants = calculerAchatsRestantsFidelite(clientActuel, totalBrutLive - remiseLive);
-        diffuserEtatPanier({ panier, remise: remiseLive, achatsRestantsFidelite: achatsRestants });
+        diffuserEtatPanier({ panier, remise: remiseLive, frais: fraisEcran, achatsRestantsFidelite: achatsRestants });
       }
     });
-  }, [panier, remiseMontant, clientId, clients]);
+  }, [panier, remiseMontant, clientId, clients, fraisEcran]);
 
   // Fait défiler automatiquement le panier jusqu'au dernier article ajouté/modifié —
   // sans ça, une longue liste oblige à scroller à la main pour voir/ajuster la dernière
@@ -1007,6 +1016,8 @@ export default function Ventes() {
     setFiltrePanier('');
     setAvertissementStock('');
     setRemiseMontant('');
+    setRemisePct('');
+    setFraisAppliques(false);
     setMotifRemise('');
     setCodeDeblocageRemise('');
     setDemandeCodeEnvoyee(false);
@@ -1044,6 +1055,22 @@ export default function Ventes() {
     : 0;
   const resteAPayer = totalNet - totalPaiements - contributionAvoir - contributionCarteCadeau;
   const estCredit = typeVente === 'Crédit';
+
+  // Frais de paiement mobile / carte (option de caisse) : en plus du total, sur la part réglée par ces modes.
+  const baseFrais = paiementsNetsPourEnregistrement(paiements, totalNet)
+    .filter((p) => MODES_AVEC_FRAIS.includes(p.mode))
+    .reduce((s, p) => s + Number(p.montant), 0);
+  const fraisPaiement = options.fraisPaiement && fraisAppliques
+    ? Math.round((baseFrais * options.tauxFraisPaiement) / 100)
+    : 0;
+  useEffect(() => { setFraisEcran(fraisPaiement); }, [fraisPaiement]);
+  useEffect(() => { if (baseFrais <= 0 && fraisAppliques) setFraisAppliques(false); }, [baseFrais, fraisAppliques]);
+  // Remise saisie en pourcentage (option de caisse) : convertie en francs, recalculée si le panier change.
+  useEffect(() => {
+    if (!options.remisePourcent || remisePct === '') return;
+    const pct = Math.min(Math.max(Number(remisePct) || 0, 0), 100);
+    setRemiseMontant(pct > 0 ? String(Math.round((totalBrut * pct) / 100)) : '');
+  }, [remisePct, totalBrut, options.remisePourcent]);
 
   useEffect(() => {
     if (panier.length > 0 && resteAPayer > 0) {
@@ -1193,6 +1220,7 @@ export default function Ventes() {
         typeVente: estCredit ? 'CREDIT' : 'COMPTANT',
         sansCoordonnees: coordonneesManquantes && sansCoordonnees ? sansCoordonnees : undefined,
         remiseMontant: remise > 0 ? remise : undefined,
+        appliquerFraisPaiement: fraisPaiement > 0 ? true : undefined,
         motifRemise: motifRemise || undefined,
         codeDeblocageRemise: remiseDepassantSeuil ? codeDeblocageRemise.trim() : undefined,
         avoirCode: avoirVerifie ? avoirVerifie.reference : undefined,
@@ -2106,6 +2134,9 @@ export default function Ventes() {
             {confirmation && (
               <div style={styles.bandeauConfirmation}>
                 ✅ Vente {confirmation.numero} enregistrée — {Number(confirmation.totalNet).toLocaleString('fr-FR')} F
+                {Number(confirmation.fraisPaiement) > 0 && (
+                  <> (+ {Number(confirmation.fraisPaiement).toLocaleString('fr-FR')} F de frais de paiement)</>
+                )}
                 {confirmation.montantRestantAffiche > 1 && (
                   <> — reste dû (crédit) : {confirmation.montantRestantAffiche.toLocaleString('fr-FR')} F</>
                 )}
@@ -2242,9 +2273,28 @@ export default function Ventes() {
                       min="0"
                       style={styles.champInput}
                       value={remiseMontant}
-                      onChange={(e) => setRemiseMontant(e.target.value)}
+                      onChange={(e) => { setRemisePct(''); setRemiseMontant(e.target.value); }}
                     />
                   </label>
+                  {options.remisePourcent && (
+                    <label style={styles.champLabel}>
+                      ou Remise (%)
+                      <input
+                        type="number"
+                        min="0"
+                        max="100"
+                        style={styles.champInput}
+                        placeholder="Ex : 10"
+                        value={remisePct}
+                        onChange={(e) => setRemisePct(e.target.value)}
+                      />
+                      {remisePct !== '' && Number(remiseMontant) > 0 && (
+                        <span style={{ fontSize: 12, color: 'var(--brown-soft)' }}>
+                          = {Number(remiseMontant).toLocaleString('fr-FR')} F
+                        </span>
+                      )}
+                    </label>
+                  )}
                   {Number(remiseMontant) > 0 && (
                     <label style={styles.champLabel}>
                       Motif de la remise
@@ -2361,8 +2411,26 @@ export default function Ventes() {
                   </div>
                 )}
 
+                {options.fraisPaiement && baseFrais > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setFraisAppliques((v) => !v)}
+                    style={fraisAppliques ? { ...styles.boutonAjouterPaiement, background: '#1E6B36' } : styles.boutonAjouterPaiement}
+                  >
+                    {fraisAppliques
+                      ? `✅ Frais ${options.tauxFraisPaiement} % ajoutés : +${fraisPaiement.toLocaleString('fr-FR')} F (cliquer pour retirer)`
+                      : `➕ Ajouter les frais ${options.tauxFraisPaiement} % (+${Math.round((baseFrais * options.tauxFraisPaiement) / 100).toLocaleString('fr-FR')} F)`}
+                  </button>
+                )}
+
                 {panier.length > 0 && (
                   <div style={styles.recapPaiement}>
+                    {fraisPaiement > 0 && (
+                      <div style={{ ...styles.ligneRecap, fontWeight: 700 }}>
+                        <span>Frais de paiement à encaisser en plus</span>
+                        <span>+{fraisPaiement.toLocaleString('fr-FR')} F</span>
+                      </div>
+                    )}
                     <div style={styles.ligneRecap}>
                       <span>Total payé</span>
                       <span>{(totalPaiements + contributionAvoir + contributionCarteCadeau).toLocaleString('fr-FR')} F</span>
