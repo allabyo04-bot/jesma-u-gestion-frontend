@@ -555,6 +555,19 @@ function OngletOptionsCaisse() {
     }
   }
 
+  async function reserver() {
+    if (!window.confirm("Te réserver ces interrupteurs ?\n\nAprès cela, seul ton compte pourra les allumer ou les éteindre. Les autres administrateurs les verront mais ne pourront plus les modifier.")) return;
+    setErreur('');
+    setEnCours(true);
+    try {
+      setOptions(await appelApi('POST', '/options-caisse/reserver'));
+    } catch (err) {
+      setErreur(err.message);
+    } finally {
+      setEnCours(false);
+    }
+  }
+
   function Interrupteur({ actif, onClick, titre, detail }) {
     return (
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 16, padding: '14px 0', borderBottom: '1px solid rgba(0,0,0,0.08)' }}>
@@ -564,9 +577,11 @@ function OngletOptionsCaisse() {
           </div>
           <div style={{ fontSize: 13, color: 'var(--brown-soft)', marginTop: 4 }}>{detail}</div>
         </div>
-        <button type="button" disabled={enCours} onClick={onClick} style={{ padding: '8px 16px', borderRadius: 8, border: 'none', background: actif ? 'var(--error)' : '#1E6B36', color: '#fff', fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap' }}>
-          {actif ? 'Éteindre' : 'Allumer'}
-        </button>
+        {options.peutModifier && (
+          <button type="button" disabled={enCours} onClick={onClick} style={{ padding: '8px 16px', borderRadius: 8, border: 'none', background: actif ? 'var(--error)' : '#1E6B36', color: '#fff', fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap' }}>
+            {actif ? 'Éteindre' : 'Allumer'}
+          </button>
+        )}
       </div>
     );
   }
@@ -581,6 +596,22 @@ function OngletOptionsCaisse() {
       </p>
       {erreur && <p style={{ color: 'var(--error)' }}>{erreur}</p>}
 
+      {!options.proprietaireDefini && options.peutModifier && (
+        <div style={{ margin: '12px 0', padding: 12, borderRadius: 8, background: 'rgba(200,150,40,0.12)' }}>
+          <div style={{ fontSize: 13, marginBottom: 8 }}>
+            Aujourd'hui, tout administrateur peut modifier ces interrupteurs.
+          </div>
+          <button type="button" disabled={enCours} onClick={reserver} style={{ padding: '8px 16px', borderRadius: 8, border: 'none', background: 'var(--gold-mid)', color: '#fff', fontWeight: 700, cursor: 'pointer' }}>
+            🔒 Me réserver ces interrupteurs
+          </button>
+        </div>
+      )}
+      {options.proprietaireDefini && !options.peutModifier && (
+        <p style={{ margin: '12px 0', padding: 12, borderRadius: 8, background: 'rgba(0,0,0,0.05)', fontSize: 13 }}>
+          🔒 Ces interrupteurs sont réservés à un autre compte administrateur. Vous pouvez les consulter, pas les modifier.
+        </p>
+      )}
+
       <Interrupteur
         actif={options.remisePourcent}
         onClick={() => changer({ remisePourcent: !options.remisePourcent })}
@@ -593,7 +624,7 @@ function OngletOptionsCaisse() {
         titre="Frais de paiement mobile / carte"
         detail="Quand le client paie par Moov Money, MTN Money, Orange Money, Wave, DJAMO ou carte bancaire, la caisse propose un bouton pour ajouter les frais sur la part payée par ce mode. Les frais sont en plus du total de la vente (ils ne comptent pas dans le chiffre d'affaires) et le client les voit sur l'écran client."
       />
-      {options.fraisPaiement && (
+      {options.fraisPaiement && options.peutModifier && (
         <div style={{ padding: '12px 0', display: 'flex', alignItems: 'center', gap: 8 }}>
           <label>Taux des frais (%) :</label>
           <input type="number" min="0.1" max="10" step="0.1" value={taux} onChange={(e) => setTaux(e.target.value)} style={{ width: 80, padding: 6, borderRadius: 6, border: '1px solid rgba(0,0,0,0.2)' }} />
